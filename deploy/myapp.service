@@ -1,0 +1,14 @@
+[Unit]
+Description=CS406 Go app (serves JSON on :4444)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=myapp
+Group=myapp
+ExecStart=/opt/myapp/main
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
