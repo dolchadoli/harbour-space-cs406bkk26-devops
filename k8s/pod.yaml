@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: myapp
+  labels:
+    app: myapp
+spec:
+  containers:
+    - name: myapp
+      # Jenkins replaces IMAGE_PLACEHOLDER with the exact tag it just pushed.
+      image: IMAGE_PLACEHOLDER
+      imagePullPolicy: Always
+      ports:
+        - containerPort: 4444
+      # Readiness: decides whether the Pod receives traffic (it is taken out of
+      # Service endpoints while failing) but never restarts it.
+      readinessProbe:
+        httpGet:
+          path: /
+          port: 4444
+        initialDelaySeconds: 2
+        periodSeconds: 5
+      # Liveness: decides whether the kubelet restarts a stuck container,
+      # but does not affect whether traffic is routed to it.
+      livenessProbe:
+        httpGet:
+          path: /
+          port: 4444
+        initialDelaySeconds: 5
+        periodSeconds: 10
+        failureThreshold: 3
