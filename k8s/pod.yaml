@@ -12,6 +12,18 @@ spec:
       imagePullPolicy: Always
       ports:
         - containerPort: 4444
+      # Requests: what the scheduler reserves on a node. Without them the Pod can
+      # land on an already-full node and be the first evicted under pressure.
+      # Limits: the ceiling. Over the memory limit the container is OOM-killed.
+      # Limits without requests make Kubernetes copy the limit into the request,
+      # so the Pod reserves far more than it normally uses.
+      resources:
+        requests:
+          memory: "32Mi"
+          cpu: "50m"
+        limits:
+          memory: "64Mi"
+          cpu: "250m"
       # Readiness: decides whether the Pod receives traffic (it is taken out of
       # Service endpoints while failing) but never restarts it.
       readinessProbe:
