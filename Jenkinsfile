@@ -31,7 +31,7 @@ pipeline {
 
         stage('Deploy to Kubernetes') {
             steps {
-                withKubeConfig([credentialsId: 'k8s-token', serverUrl: 'https://kubernetes:6443']) {
+                withKubeConfig([credentialsId: '4471c46f-45c3-47fd-8d17-ebc9e0e25715', serverUrl: 'https://kubernetes:6443']) {
                     sh '''
                         set -eu
                         # Use kubectl from the agent if present, otherwise fetch a pinned copy into the workspace.
