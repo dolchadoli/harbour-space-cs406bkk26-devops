@@ -2,3 +2,4 @@
 Jenkinsfile
 deploy
 *.md
+k8s

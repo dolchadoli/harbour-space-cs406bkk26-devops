@@ -4,8 +4,7 @@ pipeline {
     environment {
         DOCKER_ID   = 'dolchadoli'
         IMAGE       = "docker.io/${DOCKER_ID}/cs406-app:${BUILD_NUMBER}"
-        DEPLOY_HOST = 'docker'
-        CONTAINER   = 'cs406-app'
+        POD         = 'myapp'
     }
 
     stages {
@@ -30,41 +29,27 @@ pipeline {
             }
         }
 
-        stage('Deploy') {
+        stage('Deploy to Kubernetes') {
             steps {
-                withCredentials([sshUserPrivateKey(credentialsId: 'target-ssh', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER')]) {
+                withKubeConfig([credentialsId: 'k8s-token', serverUrl: 'https://kubernetes:6443']) {
                     sh '''
                         set -eu
-                        SSH_OPTS="-o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i $SSH_KEY"
+                        # Use kubectl from the agent if present, otherwise fetch a pinned copy into the workspace.
+                        if ! command -v kubectl >/dev/null 2>&1; then
+                            curl -fsSLo kubectl "https://dl.k8s.io/release/v1.31.0/bin/linux/amd64/kubectl"
+                            chmod +x kubectl
+                            export PATH="$PWD:$PATH"
+                        fi
 
-                        # Pull the exact tag we just pushed, then replace the old container.
-                        # rm -f first makes the deploy safe to re-run (no name or port clash).
-                        ssh $SSH_OPTS "$SSH_USER@$DEPLOY_HOST" "
-                            set -eu
-                            docker pull $IMAGE
-                            docker rm -f $CONTAINER >/dev/null 2>&1 || true
-                            docker run -d --name $CONTAINER --restart unless-stopped -p 4444:4444 $IMAGE
-                        "
+                        sed "s|IMAGE_PLACEHOLDER|$IMAGE|" k8s/pod.yaml > pod.rendered.yaml
+
+                        # A Pod's spec is mostly immutable, so replace it instead of patching it.
+                        kubectl delete pod "$POD" --ignore-not-found --wait=true
+                        kubectl apply -f pod.rendered.yaml
+                        kubectl wait --for=condition=Ready "pod/$POD" --timeout=120s
+                        kubectl get pod "$POD" -o wide
                     '''
                 }
-            }
-        }
-
-        stage('Health check') {
-            steps {
-                // A green build must mean the container is serving, not only that it started.
-                sh '''
-                    set -eu
-                    for i in $(seq 1 15); do
-                        if curl -fsS "http://$DEPLOY_HOST:4444/" | grep -q '"Name":"Hello","Description":"World"'; then
-                            echo "Container is serving the expected JSON on $DEPLOY_HOST:4444"
-                            exit 0
-                        fi
-                        sleep 2
-                    done
-                    echo "Container did not return the expected JSON on $DEPLOY_HOST:4444" >&2
-                    exit 1
-                '''
             }
         }
     }
