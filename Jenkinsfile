@@ -2,16 +2,31 @@ pipeline {
     agent any
 
     environment {
-        TARGET_HOST = 'target'
-        // Go is installed on the Jenkins machine but not on Jenkins' default PATH.
-        PATH = "/usr/local/go/bin:${env.PATH}"
+        DOCKER_ID   = 'dolchadoli'
+        IMAGE       = "docker.io/${DOCKER_ID}/cs406-app:${BUILD_NUMBER}"
+        DEPLOY_HOST = 'docker'
+        CONTAINER   = 'cs406-app'
     }
 
     stages {
-        stage('Build') {
+        stage('Build image') {
             steps {
-                sh 'CGO_ENABLED=0 GOOS=linux go build -o main main.go'
-                archiveArtifacts artifacts: 'main', fingerprint: true
+                sh 'docker build -t "$IMAGE" .'
+                sh 'docker image ls "$IMAGE"'
+            }
+        }
+
+        stage('Push image') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub', usernameVariable: 'HUB_USER', passwordVariable: 'HUB_TOKEN')]) {
+                    sh '''
+                        set +x
+                        set -eu
+                        printf '%s' "$HUB_TOKEN" | docker login --username "$HUB_USER" --password-stdin
+                        docker push "$IMAGE"
+                        docker logout
+                    '''
+                }
             }
         }
 
@@ -21,24 +36,15 @@ pipeline {
                     sh '''
                         set -eu
                         SSH_OPTS="-o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i $SSH_KEY"
-                        DEST="$SSH_USER@$TARGET_HOST"
 
-                        # Copy to a temporary name first, so a half-copied file never replaces the running binary.
-                        scp $SSH_OPTS main "$DEST:/tmp/main.new"
-                        scp $SSH_OPTS deploy/myapp.service "$DEST:/tmp/myapp.service"
-
-                        # Every step below is safe to run again (idempotent deploy).
-                        ssh $SSH_OPTS "$DEST" '
+                        # Pull the exact tag we just pushed, then replace the old container.
+                        # rm -f first makes the deploy safe to re-run (no name or port clash).
+                        ssh $SSH_OPTS "$SSH_USER@$DEPLOY_HOST" "
                             set -eu
-                            id myapp >/dev/null 2>&1 || sudo useradd --system --no-create-home --shell /usr/sbin/nologin myapp
-                            sudo install -d -o root -g root -m 0755 /opt/myapp
-                            sudo install -o root -g root -m 0755 /tmp/main.new /opt/myapp/main
-                            sudo install -o root -g root -m 0644 /tmp/myapp.service /etc/systemd/system/myapp.service
-                            rm -f /tmp/main.new /tmp/myapp.service
-                            sudo systemctl daemon-reload
-                            sudo systemctl enable myapp
-                            sudo systemctl restart myapp
-                        '
+                            docker pull $IMAGE
+                            docker rm -f $CONTAINER >/dev/null 2>&1 || true
+                            docker run -d --name $CONTAINER --restart unless-stopped -p 4444:4444 $IMAGE
+                        "
                     '''
                 }
             }
@@ -46,17 +52,17 @@ pipeline {
 
         stage('Health check') {
             steps {
-                // A green build must mean the app is serving, not only that the binary was copied.
+                // A green build must mean the container is serving, not only that it started.
                 sh '''
                     set -eu
                     for i in $(seq 1 15); do
-                        if curl -fsS "http://$TARGET_HOST:4444/" | grep -q '"Name":"Hello","Description":"World"'; then
-                            echo "App is serving the expected JSON on $TARGET_HOST:4444"
+                        if curl -fsS "http://$DEPLOY_HOST:4444/" | grep -q '"Name":"Hello","Description":"World"'; then
+                            echo "Container is serving the expected JSON on $DEPLOY_HOST:4444"
                             exit 0
                         fi
                         sleep 2
                     done
-                    echo "App did not return the expected JSON on $TARGET_HOST:4444" >&2
+                    echo "Container did not return the expected JSON on $DEPLOY_HOST:4444" >&2
                     exit 1
                 '''
             }
